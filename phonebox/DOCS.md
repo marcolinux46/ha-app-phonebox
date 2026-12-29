@@ -37,9 +37,10 @@ last.
 Update the app in Home Assistant, not the agent in PhoneBox's settings. If you use **automatic updates**, know that
 PhoneBox changes quickly.
 
-The app on the phone is updated **from the phone**: tap the update notice on the panel's status line, allow PhoneBox to
-install apps (the first time) and confirm. Unpin the panel first. The update button in PhoneBox's settings needs USB or
-ADB, so here it answers "The phone app was not updated".
+The app on the phone is updated **from the phone**. Put PhoneBox's own **Clock** widget on one of its pages, with the
+status line on: the update notice appears there, and nowhere else. Tap it, allow PhoneBox to install apps (the first
+time) and confirm. Unpin the panel first. The update button in PhoneBox's settings needs USB or ADB, so here it answers
+"The phone app was not updated".
 
 ## Problems
 
