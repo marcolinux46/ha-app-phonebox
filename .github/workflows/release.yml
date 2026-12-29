@@ -1,0 +1,166 @@
+# Looks for a new PhoneBox release, builds and tests the app with it, and publishes it only when every test passes.
+# Home Assistant sees the new version last, when its image is already there.
+name: Release
+
+on:
+  schedule:
+    - cron: "17 */3 * * *"
+  workflow_dispatch:
+    inputs:
+      repackage:
+        description: Publish again although PhoneBox did not change (after a change to the app itself)
+        type: boolean
+        default: false
+
+concurrency:
+  group: release
+
+permissions: {}
+
+env:
+  IMAGE: ghcr.io/marcolinux46/ha-app-phonebox
+  UPSTREAM: ersinkoc/phonebox
+
+jobs:
+  plan:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      packages: read
+      issues: read
+    outputs:
+      release: ${{ steps.decide.outputs.release }}
+      app: ${{ steps.plan.outputs.app }}
+      agent: ${{ steps.plan.outputs.agent }}
+      amd64: ${{ steps.plan.outputs.amd64 }}
+      arm64: ${{ steps.plan.outputs.arm64 }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Look for a new PhoneBox release
+        id: plan
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          BY_HAND: ${{ github.event_name == 'workflow_dispatch' && '--now' || '' }}
+          REPACKAGE: ${{ inputs.repackage && '--repackage' || '' }}
+        run: python3 scripts/update.py plan $BY_HAND $REPACKAGE
+      - name: Decide
+        id: decide
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          APP: ${{ steps.plan.outputs.app }}
+        run: |
+          echo "$GH_TOKEN" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
+          release=true
+          if docker manifest inspect "$IMAGE:$APP" > /dev/null 2>&1; then
+            echo "$APP is already published."
+            release=false
+            # published, but the version did not reach the repository: finish the job
+            if [ "${{ steps.plan.outputs.changed }}" = true ]; then release=true; fi
+          elif [ "$GITHUB_EVENT_NAME" = schedule ] \
+              && [ -n "$(gh issue list --state open --search "\"$APP failed\" in:title" --json number --jq '.[].number')" ]; then
+            echo "$APP failed before (see the open issue): start this workflow by hand to try again."
+            release=false
+          fi
+          echo "release=$release" >> "$GITHUB_OUTPUT"
+      - name: Check that PhoneBox's own release workflow built the agent
+        if: steps.decide.outputs.release == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          AGENT: ${{ steps.plan.outputs.agent }}
+          AMD64: ${{ steps.plan.outputs.amd64 }}
+          ARM64: ${{ steps.plan.outputs.arm64 }}
+        run: |
+          cd "$RUNNER_TEMP"
+          for pair in "linux-x64 $AMD64" "linux-arm64 $ARM64"; do
+            read -r rid sha <<< "$pair"
+            file="PhoneBoxAgent-$AGENT-$rid.tar.gz"
+            curl -fsSLO "https://github.com/$UPSTREAM/releases/download/v$AGENT/$file"
+            echo "$sha  $file" | sha256sum -c -
+            gh attestation verify "$file" --repo "$UPSTREAM"
+          done
+
+  build:
+    name: Build (${{ matrix.arch }})
+    needs: plan
+    if: needs.plan.outputs.release == 'true'
+    strategy:
+      matrix:
+        include:
+          - { arch: amd64, runner: ubuntu-24.04 }
+          - { arch: aarch64, runner: ubuntu-24.04-arm }
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      packages: write
+    env:
+      APP: ${{ needs.plan.outputs.app }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Set the version
+        env:
+          AGENT: ${{ needs.plan.outputs.agent }}
+          AMD64: ${{ needs.plan.outputs.amd64 }}
+          ARM64: ${{ needs.plan.outputs.arm64 }}
+        run: python3 scripts/update.py apply --app "$APP" --agent "$AGENT" --amd64 "$AMD64" --arm64 "$ARM64"
+      - uses: ./.github/actions/build-and-test
+        with:
+          tag: ${{ env.IMAGE }}:${{ needs.plan.outputs.app }}-${{ matrix.arch }}
+      - name: Upload the tested image
+        env:
+          TOKEN: ${{ github.token }}
+        run: |
+          echo "$TOKEN" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
+          docker push "$IMAGE:$APP-${{ matrix.arch }}"
+
+  publish:
+    needs: [plan, build]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+      packages: write
+    env:
+      APP: ${{ needs.plan.outputs.app }}
+      AGENT: ${{ needs.plan.outputs.agent }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Join the two architectures
+        env:
+          TOKEN: ${{ github.token }}
+        run: |
+          echo "$TOKEN" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
+          docker buildx imagetools create -t "$IMAGE:$APP" "$IMAGE:$APP-amd64" "$IMAGE:$APP-aarch64"
+      - name: Offer the new version to Home Assistant
+        env:
+          AMD64: ${{ needs.plan.outputs.amd64 }}
+          ARM64: ${{ needs.plan.outputs.arm64 }}
+        run: |
+          python3 scripts/update.py apply --app "$APP" --agent "$AGENT" --amd64 "$AMD64" --arm64 "$ARM64"
+          if git diff --quiet; then echo "The repository already has $APP."; exit 0; fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git commit -am "PhoneBox $AGENT (app $APP)"
+          git pull --rebase
+          git push
+
+  report:
+    needs: [plan, build, publish]
+    if: failure() && github.event_name == 'schedule' && needs.plan.outputs.app != ''
+    runs-on: ubuntu-24.04
+    permissions:
+      issues: write
+    steps:
+      - name: Open an issue
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          APP: ${{ needs.plan.outputs.app }}
+        run: |
+          gh issue create --title "$APP failed its tests and was not published" --body "Nobody received this version.
+
+          Log: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID
+
+          This version is not tried again while this issue is open. A newer PhoneBox release is."

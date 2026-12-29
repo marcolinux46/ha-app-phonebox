@@ -1,0 +1,24 @@
+# https://contributors.home-assistant.io/apps/reference/configuration/
+name: PhoneBox Agent (unofficial)
+# The PhoneBox release inside the image, with ".1", ".2"... when only the packaging changed.
+# Written by scripts/update.py once the image is published: do not edit by hand.
+version: "0.13.7"
+slug: phonebox
+description: PhoneBox agent for old Android phones and tablets used as wall or desk panels
+url: https://github.com/marcolinux46/ha-app-phonebox
+image: ghcr.io/marcolinux46/ha-app-phonebox
+arch:
+  - amd64
+  - aarch64
+startup: application
+boot: auto
+init: true
+stage: experimental
+# Phones connect to the agent's Wi-Fi port (8766) on the Home Assistant server's own address
+host_network: true
+ingress: true
+ingress_port: 8772
+panel_title: PhoneBox
+panel_icon: mdi:cellphone-link
+panel_admin: true
+watchdog: tcp://[HOST]:8772

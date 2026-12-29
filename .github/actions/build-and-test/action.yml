@@ -1,0 +1,28 @@
+name: Build and test
+description: Builds the image for this computer's architecture and tries it like the Supervisor does
+inputs:
+  tag:
+    description: Name of the image to build
+    required: true
+runs:
+  using: composite
+  steps:
+    - name: Build
+      shell: bash
+      env:
+        TAG: ${{ inputs.tag }}
+      run: |
+        version=$(sed -n 's/^version: "\(.*\)"$/\1/p' phonebox/config.yaml)
+        arch=$(uname -m); [ "$arch" = x86_64 ] && arch=amd64
+        docker buildx build --load --provenance=false --pull \
+          --build-arg "APP_VERSION=$version" --build-arg "APP_ARCH=$arch" -t "$TAG" phonebox
+    - name: Test
+      shell: bash
+      env:
+        TAG: ${{ inputs.tag }}
+      run: |
+        python3 -m venv "$RUNNER_TEMP/venv"
+        "$RUNNER_TEMP/venv/bin/pip" install --quiet playwright==1.63.0
+        "$RUNNER_TEMP/venv/bin/playwright" install --with-deps --only-shell chromium
+        agent=$(sed -n 's/^ARG AGENT_VERSION=//p' phonebox/Dockerfile)
+        "$RUNNER_TEMP/venv/bin/python" tests/test_app.py "$TAG" "$agent"
