@@ -2,9 +2,9 @@
 FROM debian:bookworm-slim
 
 # Pinned by scripts/update.py
-ARG AGENT_VERSION=0.13.8
-ARG AGENT_SHA256_AMD64=d82f63171a2bab1c93897c033fd2bfd2d6220081747a6aafc3e3f8a115ed983e
-ARG AGENT_SHA256_ARM64=6f671a1284340c3c5c10404e62be0cdcca8e4ca39b10524bc7dd1679418f6656
+ARG AGENT_VERSION=0.13.9
+ARG AGENT_SHA256_AMD64=ac7e7e5dbbc02a74320c0198af3cc2891a9e71d53e8140aa59602bf1374cd1c7
+ARG AGENT_SHA256_ARM64=21732403196fe1fbdf8342ab7ed4e221527cfa5b7a7096d0a72ff13a102da54d
 
 RUN apt-get update \
  && apt-get install -y --no-install-recommends ca-certificates curl nginx openssl procps python3 tzdata \
