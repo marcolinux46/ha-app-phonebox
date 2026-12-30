@@ -20,7 +20,7 @@ How to connect a phone is in the app's [documentation](phonebox/DOCS.md).
 
 ## Updates
 
-Every three hours a workflow looks for a new PhoneBox release. When there is one, at least six hours old, it:
+About every hour a workflow looks for a new PhoneBox release. When there is one, at least six hours old, it:
 
 1. checks the download against PhoneBox's checksums, and its GitHub attestation (built by PhoneBox's release workflow);
 2. builds the app for `amd64` and `aarch64`;
