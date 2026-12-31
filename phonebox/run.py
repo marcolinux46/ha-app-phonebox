@@ -30,23 +30,22 @@ def prepare() -> None:
     """Creates the folders and makes sure the agent uses our local port, whatever was saved or imported."""
     for folder in (SETTINGS.parent, DATA_HOME / "PhoneBox"):
         folder.mkdir(parents=True, exist_ok=True)
-    if not SETTINGS.exists():
-        SETTINGS.write_text((AGENT.parent / "config.default.linux.json").read_text("utf-8"), "utf-8")
     subprocess.run(["chown", "-R", f"{USER}:{USER}", CONFIG_HOME, DATA_HOME], check=True)
-    fix_port()
+    set_port()
 
 
-def fix_port() -> None:
-    """The file may hold comments, so only the top-level "port" line is touched."""
-    text = SETTINGS.read_text("utf-8")
-    fixed, found = re.subn(r'(?m)^(  "port"\s*:\s*)\d+', rf"\g<1>{PORT}", text, count=1)
-    if not found:
-        fixed = re.sub(r"\{", f'{{\n  "port": {PORT},', text, count=1)
-    if fixed != text:
-        SETTINGS.write_text(fixed, "utf-8")
+def set_port() -> None:
+    """Saves our port the way PhoneBox's own installer does. On a first start this also writes the default settings."""
+    if SETTINGS.exists() and re.search(rf'^  "port"\s*:\s*{PORT}\b', SETTINGS.read_text("utf-8"), re.M):
+        return
+    done = start([str(AGENT), "--print-install-dir", "--save-port", str(PORT)],
+                 stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+    output, _ = done.communicate(timeout=60)
+    if done.returncode:
+        log(f"The local port could not be saved, so the settings page may not open: {output.strip()}")
 
 
-def start(command: list[str]) -> subprocess.Popen:
+def start(command: list[str], **options: object) -> subprocess.Popen:
     """Starts a program as the user phonebox, without Home Assistant's tokens in its environment."""
     env = {k: v for k, v in os.environ.items() if k not in ("SUPERVISOR_TOKEN", "HASSIO_TOKEN")}
     env |= {
@@ -55,7 +54,7 @@ def start(command: list[str]) -> subprocess.Popen:
         "XDG_CONFIG_HOME": str(CONFIG_HOME),
         "XDG_DATA_HOME": str(DATA_HOME),
     }
-    return subprocess.Popen(command, env=env, user=USER, group=USER, extra_groups=[])
+    return subprocess.Popen(command, env=env, user=USER, group=USER, extra_groups=[], **options)
 
 
 def start_agent() -> subprocess.Popen:
@@ -100,7 +99,7 @@ def main() -> int:
                 log(f"The agent stopped (code {ended}): starting it again in 5 seconds.")
                 time.sleep(5)
             if not stopping:
-                fix_port()
+                set_port()
                 agent = start_agent()
         time.sleep(0.5)
     stop(agent)
